@@ -1,0 +1,610 @@
+/*
+========================================================
+SECURE LOGIN SYSTEM (ALL-IN-ONE FILE)
+========================================================
+
+FEATURES:
+✔ User Registration
+✔ Login Authentication
+✔ bcrypt Password Hashing
+✔ Session Management
+✔ Logout
+✔ Protected Dashboard
+✔ Input Validation
+✔ Helmet Security
+✔ Rate Limiting
+✔ MongoDB Integration
+
+========================================================
+SETUP
+========================================================
+
+1. Create folder:
+   secure-login-system
+
+2. Inside folder run:
+
+npm init -y
+
+npm install express mongoose bcrypt express-session express-validator helmet express-rate-limit dotenv ejs connect-mongo
+
+3. Create:
+   - server.js
+   - .env
+
+4. Add to .env:
+
+PORT=3000
+MONGO_URI=mongodb://127.0.0.1:27017/secure_login
+SESSION_SECRET=mysecretkey
+
+5. Run:
+node server.js
+
+6. Open:
+http://localhost:3000
+
+========================================================
+*/
+
+require('dotenv').config();
+
+const express = require('express');
+const mongoose = require('mongoose');
+const bcrypt = require('bcrypt');
+const session = require('express-session');
+const MongoStore = require('connect-mongo');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const { body, validationResult } = require('express-validator');
+
+const app = express();
+
+
+
+/*
+========================================================
+DATABASE CONNECTION
+========================================================
+*/
+
+mongoose.connect(process.env.MONGO_URI)
+.then(() => console.log('MongoDB Connected'))
+.catch(err => console.log(err));
+
+
+
+/*
+========================================================
+USER MODEL
+========================================================
+*/
+
+const UserSchema = new mongoose.Schema({
+
+  email: {
+    type: String,
+    required: true,
+    unique: true
+  },
+
+  password: {
+    type: String,
+    required: true
+  }
+
+});
+
+const User = mongoose.model('User', UserSchema);
+
+
+
+/*
+========================================================
+MIDDLEWARE
+========================================================
+*/
+
+app.use(express.urlencoded({ extended: true }));
+
+
+
+/*
+========================================================
+SECURITY
+========================================================
+*/
+
+app.use(helmet());
+
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 100
+});
+
+app.use(limiter);
+
+
+
+/*
+========================================================
+SESSION
+========================================================
+*/
+
+app.use(session({
+
+  secret: process.env.SESSION_SECRET,
+
+  resave: false,
+
+  saveUninitialized: false,
+
+  store: MongoStore.create({
+    mongoUrl: process.env.MONGO_URI
+  }),
+
+  cookie: {
+    maxAge: 1000 * 60 * 60
+  }
+
+}));
+
+
+
+/*
+========================================================
+AUTH MIDDLEWARE
+========================================================
+*/
+
+function isAuthenticated(req, res, next){
+
+  if(req.session.userId){
+    return next();
+  }
+
+  res.redirect('/login');
+}
+
+
+
+/*
+========================================================
+HOME
+========================================================
+*/
+
+app.get('/', (req, res) => {
+  res.redirect('/login');
+});
+
+
+
+/*
+========================================================
+REGISTER PAGE
+========================================================
+*/
+
+app.get('/register', (req, res) => {
+
+  res.send(`
+
+  <!DOCTYPE html>
+  <html>
+
+  <head>
+
+    <title>Register</title>
+
+    <style>
+
+      body{
+        font-family: Arial;
+        background: #f4f4f4;
+      }
+
+      .container{
+        width: 350px;
+        margin: 80px auto;
+        background: white;
+        padding: 30px;
+        border-radius: 10px;
+      }
+
+      input{
+        width: 100%;
+        padding: 10px;
+        margin-top: 10px;
+      }
+
+      button{
+        width: 100%;
+        padding: 10px;
+        margin-top: 15px;
+        background: #007bff;
+        color: white;
+        border: none;
+        cursor: pointer;
+      }
+
+      button:hover{
+        background: #0056b3;
+      }
+
+    </style>
+
+  </head>
+
+  <body>
+
+    <div class="container">
+
+      <h2>Register</h2>
+
+      <form method="POST" action="/register">
+
+        <input
+          type="email"
+          name="email"
+          placeholder="Enter Email"
+          required
+        >
+
+        <input
+          type="password"
+          name="password"
+          placeholder="Enter Password"
+          required
+        >
+
+        <button type="submit">
+          Register
+        </button>
+
+      </form>
+
+      <p>
+        Already have account?
+        <a href="/login">Login</a>
+      </p>
+
+    </div>
+
+  </body>
+
+  </html>
+
+  `);
+
+});
+
+
+
+/*
+========================================================
+REGISTER USER
+========================================================
+*/
+
+app.post(
+
+  '/register',
+
+  [
+
+    body('email')
+      .isEmail()
+      .withMessage('Valid email required'),
+
+    body('password')
+      .isLength({ min: 6 })
+      .withMessage('Password must be at least 6 characters')
+
+  ],
+
+  async (req, res) => {
+
+    const errors = validationResult(req);
+
+    if(!errors.isEmpty()){
+
+      return res.send(`
+        <h2>${errors.array()[0].msg}</h2>
+        <a href="/register">Go Back</a>
+      `);
+
+    }
+
+    try {
+
+      const { email, password } = req.body;
+
+      const existingUser = await User.findOne({ email });
+
+      if(existingUser){
+
+        return res.send(`
+          <h2>User already exists</h2>
+          <a href="/register">Go Back</a>
+        `);
+
+      }
+
+      const hashedPassword = await bcrypt.hash(password, 10);
+
+      const user = new User({
+        email,
+        password: hashedPassword
+      });
+
+      await user.save();
+
+      res.redirect('/login');
+
+    } catch(err){
+
+      console.log(err);
+
+      res.send('Server Error');
+
+    }
+
+  }
+
+);
+
+
+
+/*
+========================================================
+LOGIN PAGE
+========================================================
+*/
+
+app.get('/login', (req, res) => {
+
+  res.send(`
+
+  <!DOCTYPE html>
+  <html>
+
+  <head>
+
+    <title>Login</title>
+
+    <style>
+
+      body{
+        font-family: Arial;
+        background: #f4f4f4;
+      }
+
+      .container{
+        width: 350px;
+        margin: 80px auto;
+        background: white;
+        padding: 30px;
+        border-radius: 10px;
+      }
+
+      input{
+        width: 100%;
+        padding: 10px;
+        margin-top: 10px;
+      }
+
+      button{
+        width: 100%;
+        padding: 10px;
+        margin-top: 15px;
+        background: #28a745;
+        color: white;
+        border: none;
+        cursor: pointer;
+      }
+
+      button:hover{
+        background: #218838;
+      }
+
+    </style>
+
+  </head>
+
+  <body>
+
+    <div class="container">
+
+      <h2>Login</h2>
+
+      <form method="POST" action="/login">
+
+        <input
+          type="email"
+          name="email"
+          placeholder="Enter Email"
+          required
+        >
+
+        <input
+          type="password"
+          name="password"
+          placeholder="Enter Password"
+          required
+        >
+
+        <button type="submit">
+          Login
+        </button>
+
+      </form>
+
+      <p>
+        No account?
+        <a href="/register">Register</a>
+      </p>
+
+    </div>
+
+  </body>
+
+  </html>
+
+  `);
+
+});
+
+
+
+/*
+========================================================
+LOGIN USER
+========================================================
+*/
+
+app.post('/login', async (req, res) => {
+
+  try {
+
+    const { email, password } = req.body;
+
+    const user = await User.findOne({ email });
+
+    if(!user){
+
+      return res.send(`
+        <h2>Invalid Credentials</h2>
+        <a href="/login">Go Back</a>
+      `);
+
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    if(!isMatch){
+
+      return res.send(`
+        <h2>Invalid Credentials</h2>
+        <a href="/login">Go Back</a>
+      `);
+
+    }
+
+    req.session.userId = user._id;
+
+    res.redirect('/dashboard');
+
+  } catch(err){
+
+    console.log(err);
+
+    res.send('Server Error');
+
+  }
+
+});
+
+
+
+/*
+========================================================
+DASHBOARD
+========================================================
+*/
+
+app.get('/dashboard', isAuthenticated, async (req, res) => {
+
+  const user = await User.findById(req.session.userId);
+
+  res.send(`
+
+  <!DOCTYPE html>
+  <html>
+
+  <head>
+
+    <title>Dashboard</title>
+
+    <style>
+
+      body{
+        font-family: Arial;
+        background: #f4f4f4;
+      }
+
+      .container{
+        width: 350px;
+        margin: 80px auto;
+        background: white;
+        padding: 30px;
+        border-radius: 10px;
+        text-align: center;
+      }
+
+      button{
+        width: 100%;
+        padding: 10px;
+        margin-top: 15px;
+        background: red;
+        color: white;
+        border: none;
+        cursor: pointer;
+      }
+
+    </style>
+
+  </head>
+
+  <body>
+
+    <div class="container">
+
+      <h2>Dashboard</h2>
+
+      <p>Welcome ${user.email}</p>
+
+      <a href="/logout">
+        <button>Logout</button>
+      </a>
+
+    </div>
+
+  </body>
+
+  </html>
+
+  `);
+
+});
+
+
+
+/*
+========================================================
+LOGOUT
+========================================================
+*/
+
+app.get('/logout', (req, res) => {
+
+  req.session.destroy(() => {
+    res.redirect('/login');
+  });
+
+});
+
+
+
+/*
+========================================================
+SERVER
+========================================================
+*/
+
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
+});
